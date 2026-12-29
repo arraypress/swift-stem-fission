@@ -14,7 +14,8 @@ enum AudioFileReader {
     static func read(_ url: URL) throws -> (channels: [[Float]], sampleRate: Double) {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
-        guard file.length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
+        // Spare room: a read into a buffer of exactly the file's length can stop short of the end of 32-bit float mono files.
+        guard file.length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length) + 4096) else {
             throw FissionError.badAudio
         }
         try file.read(into: buffer)
