@@ -106,6 +106,14 @@ public actor FissionSeparator {
         return FissionStems(stems: stems.map { .init(name: $0, channels: found[$0] ?? []) }, sampleRate: sampleRate)
     }
 
+    /// Hands back the memory of separators that have gone.
+    ///
+    /// MLX keeps what a separator's weights took, up to 2 GB, in case it is wanted again. Call this
+    /// after letting go of one, in an app that will carry on without it.
+    public static func releaseMemory() {
+        Memory.clearCache()
+    }
+
     private static func resampled(_ channels: [[Float]], from source: Int, to target: Int) -> [[Float]] {
         guard source != target else { return channels }
         let resampler = Resampler.forSongs(from: source, to: target)
