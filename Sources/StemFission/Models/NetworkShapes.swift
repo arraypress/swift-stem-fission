@@ -6,28 +6,34 @@
 //
 
 /// The size of the network that listens.
-struct EncoderShape: Sendable {
-    let width: Int
-    let depth: Int
-    var heads = 16
+package struct EncoderShape: Sendable {
+    package let width: Int
+    package let depth: Int
+    package var heads = 16
     /// Hears the louder channel rather than the mean of both.
-    let hearsLoudestChannel: Bool
+    package let hearsLoudestChannel: Bool
 }
 
 /// The size of a network that separates.
-struct SeparatorShape: Sendable {
-    let stems: Int
-    let width: Int
-    let heads: Int
+package struct SeparatorShape: Sendable {
+    package let stems: Int
+    package let width: Int
+    package let heads: Int
     /// How many tokens stand for the frequencies of one frame.
-    let bands: Int
-    let spectralWidth: Int
-    let spectralHeads: Int
+    package let bands: Int
+    package let spectralWidth: Int
+    package let spectralHeads: Int
     /// Passes with an embedding of their own; 0 for a network that answers once.
-    let refinementPasses: Int
+    package let refinementPasses: Int
+    /// Whether it keeps an estimate of its stem and of everything else, and goes over them again.
+    package var refines: Bool { refinementPasses > 0 }
+    /// How many estimates it works on.
+    package var sources: Int { refines ? outputs : 1 }
+    /// How many it answers with.
+    package var outputs: Int { refines ? stems + 1 : stems }
     /// How much each layer thins out time.
-    let strides: [Int]
-    let hasConvolution: Bool
-    let hasValueGain: Bool
-    let hasBandBias: Bool
+    package let strides: [Int]
+    package let hasConvolution: Bool
+    package let hasValueGain: Bool
+    package let hasBandBias: Bool
 }

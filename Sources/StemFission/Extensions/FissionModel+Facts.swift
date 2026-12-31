@@ -21,16 +21,18 @@ extension FissionModel {
     public var defaultQuality: FissionQuality { self == .small ? .medium : .highest }
 
     /// Whether it refines its answer in passes, so that `high` differs from `medium`.
-    public var refines: Bool { shape.refinementPasses > 0 }
+    public var refines: Bool { shape.refines }
 
-    /// The folder its weights come in.
-    public var folderName: String { "stems-fission-\(rawValue)" }
+    /// The folder its Core AI models come in: one for each precision.
+    public func folderName(for precision: FissionPrecision = .half) -> String {
+        "stems-fission-\(rawValue)-\(precision == .half ? "float16" : "float32")"
+    }
 
-    /// The files that folder holds.
-    public var fileNames: [String] { (["encoder"] + networks.map(\.file)).map { $0 + ".safetensors" } }
+    /// The models that folder holds. The small model's one network listens for itself.
+    public var fileNames: [String] { ((self == .small ? [] : ["encoder"]) + networks.map(\.file)).map { $0 + ".aimodel" } }
 
     /// The stem that is the song minus the others, rather than a network's own answer.
-    var residual: String? {
+    package var residual: String? {
         switch self {
         case .small: nil
         case .large: "other"
@@ -39,7 +41,7 @@ extension FissionModel {
     }
 
     /// Its networks: each file, and the stems that come out of it in order.
-    var networks: [(file: String, stems: [String])] {
+    package var networks: [(file: String, stems: [String])] {
         switch self {
         case .small: [("separator", ["drums", "bass", "other", "vocals"])]
         case .large: [("vocals", ["vocals"]), ("drums", ["drums"]), ("bass", ["bass"])]
@@ -48,9 +50,9 @@ extension FissionModel {
     }
 
     /// Whether a song is mirrored past both ends before it is cut up.
-    var extendsEdges: Bool { self != .dereverb }
+    package var extendsEdges: Bool { self != .dereverb }
 
-    var encoder: EncoderShape {
+    package var encoder: EncoderShape {
         switch self {
         case .small: EncoderShape(width: 1024, depth: 24, hearsLoudestChannel: false)
         case .large: EncoderShape(width: 1280, depth: 32, hearsLoudestChannel: false)
@@ -58,7 +60,7 @@ extension FissionModel {
         }
     }
 
-    var shape: SeparatorShape {
+    package var shape: SeparatorShape {
         switch self {
         case .small:
             SeparatorShape(stems: 4, width: 384, heads: 6, bands: 128, spectralWidth: 128, spectralHeads: 4,

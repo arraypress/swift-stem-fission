@@ -9,6 +9,6 @@
 public enum FissionPrecision: String, CaseIterable, Sendable {
     /// 16-bit floats, as the weights are stored.
     case half
-    /// 32-bit floats: twice the memory, and slower, for a difference far below hearing.
+    /// 32-bit floats: more memory, and slower, for a difference far below hearing.
     case full
 }

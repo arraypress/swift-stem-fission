@@ -6,6 +6,7 @@
 //
 
 import MLX
+import StemFission
 
 /// Tokens look along time, then across the bands.
 struct AxialLayer {

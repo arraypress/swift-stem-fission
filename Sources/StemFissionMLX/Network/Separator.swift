@@ -9,6 +9,7 @@
 //
 
 import MLX
+import StemFission
 
 struct Separator {
 
@@ -30,13 +31,11 @@ struct Separator {
 
     init(_ scope: WeightScope, shape: SeparatorShape, features: Int) throws {
         self.shape = shape
-        let refines = shape.refinementPasses > 0
-        outputs = refines ? shape.stems + 1 : shape.stems
-        inputs = refines ? outputs : 1
+        (inputs, outputs) = (shape.sources, shape.outputs)
         let width = shape.width, channels = 2 * Self.channels * inputs
         encoder = try SpectralEncoder(scope["encoder"], shape: shape, channels: channels)
         decoder = try SpectralDecoder(scope["decoder"], shape: shape, channels: channels * outputs)
-        passEmbedding = refines ? try scope.tensor("pass_embedding", shape.refinementPasses, width) : nil
+        passEmbedding = shape.refines ? try scope.tensor("pass_embedding", shape.refinementPasses, width) : nil
         adapters = try (0...shape.strides.count).map { try Adapter(scope["adapters"][$0], layers: features, width: width) }
         layers = try shape.strides.indices.map { try AxialLayer(scope["layers"][$0], shape: shape) }
         let levels = (shape.strides.max() ?? 1).trailingZeroBitCount
@@ -49,8 +48,8 @@ struct Separator {
     /// - Parameters:
     ///   - features: From ``AudioEncoder``; may end before the audio does.
     ///   - passes: How often a refining network goes over its answer.
-    ///   - onPass: Called after each pass.
-    func callAsFunction(_ mixture: MLXArray, features: MLXArray, passes: Int, onPass: () throws -> Void = {}) throws -> MLXArray {
+    ///   - onPass: Called after each pass, with how many that makes.
+    func callAsFunction(_ mixture: MLXArray, features: MLXArray, passes: Int, onPass: (Int) throws -> Void) throws -> MLXArray {
         let hints = zip(adapters, [1] + shape.strides).map { adapter, step in
             adapter(features[0..., .stride(by: step)])
         }
@@ -59,7 +58,7 @@ struct Separator {
         guard let passEmbedding else {
             let answer = estimate(mixture, hints: hints, embedding: nil)
             eval(answer)
-            try onPass()
+            try onPass(1)
             return answer
         }
         var estimates = broadcast(mixture / Float(outputs), to: [outputs] + mixture.shape.dropFirst())
@@ -68,7 +67,7 @@ struct Separator {
             // What the estimates miss of the mixture is shared out between them.
             estimates = estimates + (mixture - estimates.sum(axis: 0, keepDims: true)) / Float(outputs)
             eval(estimates)
-            try onPass()
+            try onPass(pass + 1)
         }
         return estimates[0..<shape.stems]
     }

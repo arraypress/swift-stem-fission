@@ -17,10 +17,12 @@ public struct FissionOptions: Sendable, Equatable {
     public var passes: Int?
     /// How many chunks cover each moment, instead of the quality's: 1 has no fades between chunks.
     public var overlap: Int?
-    public var precision: FissionPrecision
+    /// How finely to calculate. A folder of Core AI models does one or the other
+    /// (``FissionModel/folderName(for:)``): nil is whichever it does, and asking for the other is an error.
+    public var precision: FissionPrecision?
 
     public init(stems: [String]? = nil, quality: FissionQuality? = nil, passes: Int? = nil, overlap: Int? = nil,
-                precision: FissionPrecision = .half) {
+                precision: FissionPrecision? = nil) {
         self.stems = stems
         self.quality = quality
         self.passes = passes

@@ -4,19 +4,18 @@
 //
 //  Created by David Sherlock on 2026.
 //
-//  The spectrogram the separators work on, and the way back.
+//  The spectrogram the separators work on, and the way back, on the GPU.
 //
 
 import Foundation
 import MLX
+import StemFission
 
 /// Short-time Fourier transforms as PyTorch does them: centred, mirrored at the ends, periodic Hann window.
 struct SpectrumTransform {
 
-    static let sampleRate = 44_100
-    static let size = 2048
-    static let hop = 441
-    static let bins = size / 2 + 1
+    private static let size = Spectrogram.size
+    private static let hop = Spectrogram.hop
 
     private let window = SpectrumTransform.hann(size)
 
@@ -35,12 +34,12 @@ struct SpectrumTransform {
     }
 
     /// A periodic Hann window.
-    static func hann(_ size: Int) -> MLXArray {
+    private static func hann(_ size: Int) -> MLXArray {
         MLXArray((0..<size).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(size))) })
     }
 
     /// `[n, samples]` cut into `[n, frames, size]`, `hop` apart.
-    static func frames(_ x: MLXArray, size: Int, hop: Int) -> MLXArray {
+    private static func frames(_ x: MLXArray, size: Int, hop: Int) -> MLXArray {
         let count = (x.dim(1) - size) / hop + 1
         let index = MLXArray(0..<Int32(count)).expandedDimensions(axis: 1) * Int32(hop) + MLXArray(0..<Int32(size))
         return x.take(index, axis: 1)
@@ -55,7 +54,7 @@ struct SpectrumTransform {
 
     /// Adds frames up where they overlap: each is cut into pieces one hop
     /// long, and the pieces that land on the same hop are summed.
-    static func overlapped(_ frames: MLXArray) -> MLXArray {
+    private static func overlapped(_ frames: MLXArray) -> MLXArray {
         let (n, count) = (frames.dim(0), frames.dim(1))
         let pieces = (size + hop - 1) / hop
         let cut = padded(frames, widths: [0, 0, [0, pieces * hop - size]]).reshaped(n, count, pieces, hop)

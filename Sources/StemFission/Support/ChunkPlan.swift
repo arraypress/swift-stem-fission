@@ -8,10 +8,10 @@
 //
 
 /// Where the chunks of a song start, and how far it is mirrored past its ends.
-struct ChunkPlan: Equatable {
+package struct ChunkPlan: Equatable {
 
     /// Eight seconds.
-    static let length = 8 * SpectrumTransform.sampleRate
+    package static let length = 8 * Spectrogram.sampleRate
     /// The fade at each end of a chunk.
     static let fade = length / 10
 
@@ -47,7 +47,7 @@ struct ChunkPlan: Equatable {
     }
 
     /// `samples` with `count` more before and after, mirrored about its first and last.
-    static func mirrored(_ samples: [Float], by count: Int) -> [Float] {
+    package static func mirrored(_ samples: [Float], by count: Int) -> [Float] {
         guard count > 0 else { return samples }
         let last = samples.count - 1
         return (1...count).reversed().map { samples[$0] } + samples + (1...count).map { samples[last - $0] }

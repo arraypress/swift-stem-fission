@@ -7,6 +7,7 @@
 
 import Foundation
 import MLX
+import StemFission
 
 /// The weights under one name, as a layer sees them.
 struct WeightScope {

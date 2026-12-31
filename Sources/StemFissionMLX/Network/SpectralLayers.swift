@@ -9,6 +9,7 @@
 //
 
 import MLX
+import StemFission
 
 /// Learned questions asked of a frame's frequencies, or of its bands.
 private struct SpectralAttention {
@@ -73,7 +74,7 @@ struct SpectralEncoder {
         input = try PictureConvolution(scope["conv_in"], channels, width)
         normIn = try RootMeanSquare(scope["norm_in"], width, eps: 1e-6)
         attention = try SpectralAttention(scope["attention"], width: width, heads: shape.spectralHeads,
-                                          queries: shape.bands, keys: SpectrumTransform.bins)
+                                          queries: shape.bands, keys: Spectrogram.bins)
         output = try PictureConvolution(scope["conv_out"], width, shape.width)
         normOut = try RootMeanSquare(scope["norm_out"], shape.width, eps: 1e-6)
     }
@@ -95,7 +96,7 @@ struct SpectralDecoder {
         let width = shape.spectralWidth
         input = try PictureConvolution(scope["conv_in"], shape.width, width)
         attention = try SpectralAttention(scope["attention"], width: width, heads: shape.spectralHeads,
-                                          queries: SpectrumTransform.bins, keys: shape.bands)
+                                          queries: Spectrogram.bins, keys: shape.bands)
         output = try PictureConvolution(scope["conv_out"], width, channels)
     }
 

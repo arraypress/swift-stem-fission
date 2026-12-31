@@ -4,15 +4,14 @@
 //
 //  Created by David Sherlock on 2026.
 //
-//  The parts that need no weights.
+//  The parts that need no models.
 //
 
 import Foundation
-import MLX
 import Testing
 @testable import StemFission
 
-@Suite(.serialized) struct PartsTests {
+struct PartsTests {
 
     static func noise(_ count: Int, seed: UInt64 = 1) -> [Float] {
         var state = seed
@@ -22,17 +21,43 @@ import Testing
         }
     }
 
+    // MARK: Spectrograms
+
     @Test func spectrumComesBackAsItWent() {
-        let samples = 20_000, x = Self.noise(2 * samples), transform = SpectrumTransform()
-        let spectrum = transform(MLXArray(x, [2, samples]))
-        #expect(spectrum.shape == [2, samples / 441 + 1, 1025])
-        let back = transform.inverse(spectrum, samples: samples).asArray(Float.self)
+        let count = 20_000, x = Self.noise(count), transform = Spectrogram.transform()
+        let wide = ChunkPlan.mirrored(x, by: Spectrogram.size / 2), frames = transform.frames(in: wide.count)
+        #expect(frames == count / 441 + 1)
+        var real = [Float](repeating: 0, count: frames * transform.bins), imaginary = real
+        transform.forward(wide, real: &real, imaginary: &imaginary)
+        let back = transform.inverse(real: real, imaginary: imaginary, frames: frames, count: count)
+        #expect(back.count == count)
         #expect(zip(x, back).allSatisfy { abs($0 - $1) < 1e-5 })
     }
 
+    /// Every bin of two frames, against the sum the transform is short for.
+    @Test func spectrumIsTheSumItStandsFor() {
+        let size = 64, hop = 24, x = Self.noise(size + hop), transform = ShortTimeTransform(size: size, hop: hop)
+        var real = [Float](repeating: 0, count: 2 * transform.bins), imaginary = real
+        transform.forward(x, real: &real, imaginary: &imaginary)
+        for frame in 0..<2 {
+            for bin in 0..<transform.bins {
+                var (re, im) = (0.0, 0.0)
+                for n in 0..<size {
+                    let turn = 2 * Double.pi * Double(n) / Double(size)
+                    let value = Double(x[frame * hop + n]) * (0.5 - 0.5 * cos(turn))
+                    re += value * cos(turn * Double(bin))
+                    im -= value * sin(turn * Double(bin))
+                }
+                #expect(abs(Double(real[frame * transform.bins + bin]) - re) < 1e-5)
+                #expect(abs(Double(imaginary[frame * transform.bins + bin]) - im) < 1e-5)
+            }
+        }
+    }
+
+    // MARK: Chunks
+
     @Test func mirroringLeavesOutTheEdgeItself() {
         #expect(ChunkPlan.mirrored([1, 2, 3, 4], by: 2) == [3, 2, 1, 2, 3, 4, 3, 2])
-        #expect(SpectrumTransform.mirrored(MLXArray([1, 2, 3, 4] as [Float], [1, 4]), by: 2).asArray(Float.self) == [3, 2, 1, 2, 3, 4, 3, 2])
     }
 
     @Test(arguments: [1, 2, 3, 4, 16], [true, false]) func everyMomentIsCovered(overlap: Int, extends: Bool) {
@@ -55,37 +80,88 @@ import Testing
         #expect(ChunkPlan.window(ChunkPlan.length, isFirst: true, isLast: true).allSatisfy { $0 == 1 })
     }
 
-    @Test func resamplingKeepsATone() {
+    // MARK: Resampling
+
+    @Test(arguments: [(48_000, 44_100), (44_100, 48_000), (96_000, 44_100), (22_050, 44_100)]) func resamplingKeepsATone(from: Int, to: Int) {
         func tone(_ rate: Int) -> [Float] { (0..<rate).map { Float(sin(2 * Double.pi * 440 * Double($0) / Double(rate))) } }
-        let out = Resampler.forSongs(from: 48_000, to: 44_100)(MLXArray(tone(48_000), [1, 48_000])).asArray(Float.self)
-        #expect(out.count == 44_100)
-        #expect(zip(out, tone(44_100)).dropFirst(500).dropLast(500).allSatisfy { abs($0 - $1) < 1e-3 })
+        let out = Resampler.forSongs(from: from, to: to)(tone(from))
+        #expect(out.count == to)
+        #expect(zip(out, tone(to)).dropFirst(500).dropLast(500).allSatisfy { abs($0 - $1) < 1e-3 })
     }
+
+    @Test(arguments: [1, 2, 159, 160, 161, 1000]) func resamplingRoundsLengthsUp(count: Int) {
+        #expect(Resampler.forSongs(from: 48_000, to: 44_100)(Self.noise(count)).count == (147 * count + 159) / 160)
+        #expect(Resampler.forEncoder()(Self.noise(count)).count == (80 * count + 146) / 147)
+    }
+
+    // MARK: What the encoder hears
 
     @Test func melScaleGoesThereAndBack() {
         for hertz in [0.0, 440, 999, 1000, 5000, 12_000] { #expect(abs(MelFilters.hertz(MelFilters.mel(hertz)) - hertz) < 1e-6) }
         #expect(abs(MelFilters.mel(1000) - 15) < 1e-12)
     }
 
-    @Test func onlyTheNetworksNeededRun() {
-        func files(_ model: FissionModel, _ stems: [String]) -> [String] { FissionSeparator.needed(model, for: stems).map(\.file) }
-        #expect(files(.large, ["vocals"]) == ["vocals"])
-        #expect(files(.large, ["bass", "vocals"]) == ["vocals", "bass"])
-        #expect(files(.large, ["other"]) == ["vocals", "drums", "bass"])
-        #expect(files(.small, ["bass"]) == ["separator"])
-        #expect(files(.dereverb, ["reverb"]) == ["vocals"])
+    @Test func encoderInputLastsAsLongAsTheAudio() {
+        let ear = EncoderEar(FissionModel.small.encoder)
+        for (samples, steps, frames) in [(ChunkPlan.length, 200, 800), (ChunkPlan.length / 2, 100, 400), (1, 1, 1), (50_000, 28, 114)] {
+            let side = Self.noise(samples), input = ear([side, side])
+            #expect(input.steps == steps)
+            #expect(input.mel.count == 4 * steps * 128)
+            #expect(input.cosines.count == 8 * steps * 32 && input.sines.count == input.cosines.count)
+            #expect(input.positions.count == frames)
+            #expect(input.positions.allSatisfy { (0..<steps).contains($0.step) && (0..<1).contains($0.share) })
+        }
     }
 
-    @Test func badRequestsAreRefused() {
+    @Test func dereverbHearsTheLouderSide() {
+        let loud = Self.noise(50_000), quiet = Self.noise(50_000, seed: 2).map { $0 / 10 }
+        let (one, both) = (EncoderEar(FissionModel.dereverb.encoder), EncoderEar(FissionModel.large.encoder))
+        #expect(one([loud, quiet]).mel == one([loud, loud]).mel)
+        #expect(one([quiet, loud]).mel == one([loud, loud]).mel)
+        #expect(both([loud, quiet]).mel == both([quiet, loud]).mel)
+        #expect(both([loud, quiet]).mel != both([loud, loud]).mel)
+    }
+
+    // MARK: Choices
+
+    @Test func onlyTheNetworksNeededRun() throws {
+        func files(_ model: FissionModel, _ stems: [String]) throws -> [String] { try FissionPlan(model, FissionOptions(stems: stems)).networks.map(\.file) }
+        #expect(try files(.large, ["vocals"]) == ["vocals"])
+        #expect(try files(.large, ["bass", "vocals"]) == ["vocals", "bass"])
+        #expect(try files(.large, ["other"]) == ["vocals", "drums", "bass"])
+        #expect(try files(.small, ["bass"]) == ["separator"])
+        #expect(try files(.dereverb, ["reverb"]) == ["vocals"])
+    }
+
+    @Test func leftOutChoicesAreMetas() throws {
+        for (model, passes, overlap) in [(FissionModel.small, 1, 2), (.large, 3, 4), (.dereverb, 1, 4)] {
+            let plan = try FissionPlan(model, FissionOptions())
+            #expect(plan.passes == passes && plan.overlap == overlap && plan.stems == model.stems)
+        }
+        let plan = try FissionPlan(.large, FissionOptions(quality: .highest, passes: 5, overlap: 3))
+        #expect(plan.passes == 5 && plan.overlap == 3)
+    }
+
+    @Test func foldersSayWhatIsInThem() {
+        #expect(FissionModel.allCases.map { $0.folderName() } == ["stems-fission-small-float16", "stems-fission-large-float16", "stems-fission-dereverb-float16"])
+        #expect(FissionModel.large.folderName(for: .full) == "stems-fission-large-float32")
+        #expect(FissionModel.small.fileNames == ["separator.aimodel"])
+        #expect(FissionModel.large.fileNames == ["encoder.aimodel", "vocals.aimodel", "drums.aimodel", "bass.aimodel"])
+        #expect(FissionModel.dereverb.fileNames == ["encoder.aimodel", "vocals.aimodel"])
+    }
+
+    @available(macOS 27.0, *)
+    @Test func badRequestsAreRefused() async {
         let nowhere = URL(fileURLWithPath: "/nonexistent")
-        #expect(throws: FissionError.unknownStem("piano", known: FissionModel.large.stems)) {
-            try FissionSeparator(.large, folder: nowhere, options: FissionOptions(stems: ["piano"]))
+        await #expect(throws: FissionError.unknownStem("piano", known: FissionModel.large.stems)) {
+            try await FissionSeparator(.large, folder: nowhere, options: FissionOptions(stems: ["piano"]))
         }
         for options in [FissionOptions(stems: []), FissionOptions(passes: 0), FissionOptions(passes: 13), FissionOptions(overlap: 0), FissionOptions(overlap: 17)] {
-            #expect { try FissionSeparator(.large, folder: nowhere, options: options) } throws: {
+            await #expect { try await FissionSeparator(.large, folder: nowhere, options: options) } throws: {
                 if case FissionError.badOption = $0 { true } else { false }
             }
         }
-        #expect(throws: FissionError.fileMissing("/nonexistent/encoder.safetensors")) { try FissionSeparator(.small, folder: nowhere) }
+        await #expect(throws: FissionError.fileMissing("/nonexistent/encoder.aimodel")) { try await FissionSeparator(.large, folder: nowhere) }
+        await #expect(throws: FissionError.fileMissing("/nonexistent/separator.aimodel")) { try await FissionSeparator(.small, folder: nowhere) }
     }
 }
